@@ -17,15 +17,18 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+       
+      - name: ChatGPT Integration 
+        uses: kxxt/chatgpt-action@v0.3
+									env:
+																
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          
-      - name: ChatGPT Integration 
-        uses: kxxt/chatgpt-action@v0.3
-
+   
       - name: Verify Android SDK
         run: |
           echo "SDK: $ANDROID_HOME"
