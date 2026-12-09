@@ -22,6 +22,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          
+      - name: ChatGPT Integration 
+        uses: kxxt/chatgpt-action@v0.3
 
       - name: Verify Android SDK
         run: |
