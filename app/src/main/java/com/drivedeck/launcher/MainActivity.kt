@@ -1,35 +1,68 @@
 package com.drivedeck.launcher
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.*
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.Calendar
+import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), LocationListener {
     private val handler = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
     private lateinit var clock: TextView
     private lateinit var date: TextView
-    private lateinit var appArea: LinearLayout
+    private lateinit var speedText: TextView
+    private lateinit var gpsStatus: TextView
+    private lateinit var weatherText: TextView
+    private lateinit var map: WebView
+    private lateinit var locationManager: LocationManager
+    private var mapReady = false
+    private var lastWeatherFetch = 0L
+    private var lastLocation: Location? = null
+    private var locationStarted = false
     private var showingApps = false
 
     private val tick = object : Runnable {
         override fun run() {
-            val now = java.util.Calendar.getInstance()
-            clock.text = String.format("%02d:%02d", now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))
-            val fmt = java.text.SimpleDateFormat("EEEE, dd MMMM yyyy", java.util.Locale.getDefault())
-            date.text = fmt.format(java.util.Date())
+            if (::clock.isInitialized) {
+                val now = Calendar.getInstance()
+                clock.text = String.format(Locale.getDefault(), "%02d:%02d",
+                    now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE))
+                date.text = SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()).format(Date())
+            }
             handler.postDelayed(this, 1000)
         }
     }
@@ -39,20 +72,36 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = Color.rgb(9, 13, 20)
         window.navigationBarColor = Color.rgb(9, 13, 20)
+        locationManager = getSystemService(LOCATION_SERVICE) as LocationManager
         buildHome()
         handler.post(tick)
+        requestGpsPermissionIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::locationManager.isInitialized) startGpsIfAllowed()
+    }
+
+    override fun onPause() {
+        stopGps()
+        super.onPause()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
+        stopGps()
+        if (::map.isInitialized) map.destroy()
+        io.shutdown()
         super.onDestroy()
     }
 
     private fun buildHome() {
         showingApps = false
+        mapReady = false
         val base = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(26), dp(18), dp(26), dp(18))
+            setPadding(dp(22), dp(12), dp(22), dp(10))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.rgb(10, 16, 26), Color.rgb(19, 29, 43), Color.rgb(8, 12, 19)))
         }
@@ -65,87 +114,258 @@ class MainActivity : Activity() {
         }
         top.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         val dateBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        clock = TextView(this).apply { textSize = 30f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
-        date = TextView(this).apply { textSize = 11f; setTextColor(Color.rgb(160, 177, 198)) }
-        dateBox.addView(clock); dateBox.addView(date)
-        top.addView(dateBox)
+        clock = TextView(this).apply { textSize = 28f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        date = TextView(this).apply { textSize = 10f; setTextColor(Color.rgb(160, 177, 198)) }
+        dateBox.addView(clock); dateBox.addView(date); top.addView(dateBox)
         base.addView(top)
 
-        val middle = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(22), 0, dp(18)) }
-        val welcome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        welcome.addView(TextView(this).apply {
-            text = "Good drive."
-            textSize = 29f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        })
-        welcome.addView(TextView(this).apply {
-            text = "Everything you need, one touch away."
-            textSize = 13f; setTextColor(Color.rgb(153, 170, 192))
-        })
-        middle.addView(welcome, LinearLayout.LayoutParams(0, -2, 1f))
-        val status = TextView(this).apply {
-            text = "●  SYSTEM READY"
-            textSize = 11f; letterSpacing = .08f; setTextColor(Color.rgb(90, 220, 165))
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            background = rounded(Color.rgb(23, 57, 53), 40)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, dp(8))
         }
-        middle.addView(status)
-        base.addView(middle)
-
-        appArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(tile("MAPS", "Navigation & traffic", "↗", Color.rgb(32, 82, 115)) { openMaps() }, weight())
-        row1.addView(tile("MUSIC", "Your audio apps", "♫", Color.rgb(91, 55, 112)) { openMusic() }, weight())
-        row1.addView(tile("PHONE", "Calls & contacts", "☎", Color.rgb(35, 91, 83)) { openPhone() }, weight())
-        appArea.addView(row1)
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
-        row2.addView(tile("ALL APPS", "Browse installed apps", "▦", Color.rgb(65, 74, 91)) { showApps() }, weight())
-        row2.addView(tile("SETTINGS", "Android settings", "⚙", Color.rgb(86, 75, 49)) { openSettings() }, weight())
-        row2.addView(tile("WEATHER", "Local forecast", "☼", Color.rgb(46, 77, 105)) { openWeather() }, weight())
-        appArea.addView(row2)
-        base.addView(appArea, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val footer = TextView(this).apply {
-            text = "DRIVEDECK  •  ANDROID 13 READY                                      Tap a tile to launch"
-            textSize = 10f; letterSpacing = .06f; setTextColor(Color.rgb(105, 123, 146))
-            setPadding(0, dp(12), 0, 0)
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val speedCard = panel(Color.rgb(20, 38, 56)).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(8))
         }
-        base.addView(footer)
+        speedCard.addView(label("GPS SPEED", 11f, Color.rgb(126, 190, 255)))
+        speedText = label("--", 48f, Color.WHITE).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        speedCard.addView(speedText)
+        speedCard.addView(label("km/h", 13f, Color.rgb(175, 195, 215)))
+        gpsStatus = label("Waiting for GPS permission", 10f, Color.rgb(255, 198, 110))
+        speedCard.addView(gpsStatus)
+        left.addView(speedCard, LinearLayout.LayoutParams(-1, 0, 1.15f))
+
+        val weatherCard = panel(Color.rgb(29, 48, 65)).apply { setPadding(dp(12), dp(9), dp(12), dp(9)) }
+        weatherCard.addView(label("LOCAL WEATHER", 10f, Color.rgb(126, 190, 255)))
+        weatherText = label("Waiting for GPS location…", 14f, Color.WHITE)
+        weatherCard.addView(weatherText)
+        left.addView(weatherCard, LinearLayout.LayoutParams(-1, 0, .85f).apply { topMargin = dp(8) })
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        controls.addView(smallButton("◀", "Previous track") { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) })
+        controls.addView(smallButton("Ⅱ / ▶", "Play or pause") { mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) })
+        controls.addView(smallButton("▶|", "Next track") { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) })
+        left.addView(controls, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
+        left.addView(actionButton("OPEN MUSIC") { openMusic() }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
+
+        body.addView(left, LinearLayout.LayoutParams(0, -1, .82f).apply { marginEnd = dp(10) })
+
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val mapHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        mapHeader.addView(label("LIVE MAP", 11f, Color.rgb(126, 190, 255)), LinearLayout.LayoutParams(0, -2, 1f))
+        mapHeader.addView(smallButton("NAVIGATE", "Open navigation app") { openMaps() })
+        right.addView(mapHeader, LinearLayout.LayoutParams(-1, dp(38)))
+        map = WebView(this).apply {
+            setBackgroundColor(Color.rgb(18, 28, 39))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    mapReady = true
+                    lastLocation?.let { updateMap(it) }
+                }
+            }
+            loadDataWithBaseURL("https://localhost/", mapHtml(), "text/html", "UTF-8", null)
+        }
+        right.addView(map, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(right, LinearLayout.LayoutParams(0, -1, 1.35f))
+        base.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bottom.addView(actionButton("MAPS") { openMaps() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        bottom.addView(actionButton("PHONE") { openPhone() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        bottom.addView(actionButton("ALL APPS") { showApps() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        bottom.addView(actionButton("SETTINGS") { openSettings() }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        base.addView(bottom)
         setContentView(base)
     }
 
-    private fun weight() = LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(12) }
+    private fun panel(color: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(color, 16)
+    }
 
-    private fun tile(title: String, subtitle: String, symbol: String, color: Int, action: () -> Unit): View {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(12), dp(12), dp(12))
-            background = rounded(color, 18)
-            isClickable = true; isFocusable = true
-            setOnClickListener { action() }
-        }
-        card.addView(TextView(this).apply {
-            text = symbol; textSize = 27f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        })
-        card.addView(TextView(this).apply {
-            text = title; textSize = 14f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(0, dp(6), 0, dp(2))
-        })
-        card.addView(TextView(this).apply { text = subtitle; textSize = 10f; setTextColor(Color.rgb(220, 227, 237)) })
-        return card
+    private fun label(value: String, size: Float, color: Int) = TextView(this).apply {
+        text = value; textSize = size; setTextColor(color)
+    }
+
+    private fun actionButton(textValue: String, action: () -> Unit) = Button(this).apply {
+        text = textValue; textSize = 10f; isAllCaps = false
+        setTextColor(Color.WHITE)
+        background = rounded(Color.rgb(38, 65, 88), 10)
+        setOnClickListener { action() }
+    }
+
+    private fun smallButton(textValue: String, description: String, action: () -> Unit) = Button(this).apply {
+        text = textValue; contentDescription = description; textSize = 10f
+        isAllCaps = false; minWidth = 0; setPadding(dp(7), 0, dp(7), 0)
+        setTextColor(Color.WHITE); background = rounded(Color.rgb(47, 66, 87), 9)
+        setOnClickListener { action() }
     }
 
     private fun rounded(color: Int, radius: Int): GradientDrawable =
-        GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), Color.argb(28, 255, 255, 255)) }
+        GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(radius).toFloat()
+            setStroke(dp(1), Color.argb(35, 255, 255, 255))
+        }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun mapHtml() = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+        <style>html,body,#map{height:100%;width:100%;margin:0;background:#172333}
+        .leaflet-control-attribution{font-size:8px}</style></head>
+        <body><div id="map"></div>
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <script>
+        var map=L.map('map').setView([24.8607,67.0011],12);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+          maxZoom:19,attribution:'© OpenStreetMap'
+        }).addTo(map);
+        var marker=L.marker([24.8607,67.0011]).addTo(map);
+        function setPosition(lat,lon,zoom){marker.setLatLng([lat,lon]);map.setView([lat,lon],zoom||15);}
+        </script></body></html>
+    """.trimIndent()
+
+    private fun requestGpsPermissionIfNeeded() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ), 501)
+        } else startGpsIfAllowed()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 501) {
+            if (grantResults.isNotEmpty() && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+                startGpsIfAllowed()
+            } else {
+                gpsStatus.text = "GPS permission not granted"
+                toast("Allow location permission to use GPS speed and local weather")
+            }
+        }
+    }
+
+    private fun startGpsIfAllowed() {
+        if (showingApps || locationStarted) return
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            var started = false
+            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+                started = true
+            }
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 10f, this, Looper.getMainLooper())
+                started = true
+            }
+            locationStarted = started
+            if (started) {
+                gpsStatus.text = "Searching for satellite fix…"
+                val last = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                if (last != null) onLocationChanged(last)
+            } else gpsStatus.text = "Enable device location"
+        } catch (_: SecurityException) {
+            gpsStatus.text = "GPS permission required"
+        } catch (_: Exception) {
+            gpsStatus.text = "GPS unavailable"
+        }
+    }
+
+    private fun stopGps() {
+        if (locationStarted) {
+            try { locationManager.removeUpdates(this) } catch (_: Exception) {}
+            locationStarted = false
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        lastLocation = location
+        val kmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+        speedText.text = String.format(Locale.getDefault(), "%.0f", kmh)
+        val accuracy = if (location.hasAccuracy()) "±${location.accuracy.toInt()} m" else "accuracy unknown"
+        gpsStatus.text = "GPS FIX  •  $accuracy"
+        updateMap(location)
+        val now = System.currentTimeMillis()
+        if (now - lastWeatherFetch > 10 * 60 * 1000L) {
+            lastWeatherFetch = now
+            fetchWeather(location.latitude, location.longitude)
+        }
+    }
+
+    @Deprecated("Deprecated by Android")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    override fun onProviderEnabled(provider: String) { gpsStatus.text = "GPS provider enabled" }
+    override fun onProviderDisabled(provider: String) { gpsStatus.text = "Waiting for GPS…" }
+
+    private fun updateMap(location: Location) {
+        if (mapReady && ::map.isInitialized) {
+            val js = "setPosition(${location.latitude},${location.longitude},15);"
+            map.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun fetchWeather(lat: Double, lon: Double) {
+        io.execute {
+            try {
+                val address = URL("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=auto")
+                val connection = address.openConnection() as HttpURLConnection
+                connection.connectTimeout = 8000
+                connection.readTimeout = 8000
+                connection.requestMethod = "GET"
+                val response = connection.inputStream.bufferedReader().use { it.readText() }
+                connection.disconnect()
+                val current = JSONObject(response).getJSONObject("current")
+                val temp = current.optDouble("temperature_2m")
+                val humidity = current.optInt("relative_humidity_2m")
+                val wind = current.optDouble("wind_speed_10m")
+                val code = current.optInt("weather_code")
+                val summary = "${weatherEmoji(code)}  ${temp.toInt()}°C  •  ${weatherDescription(code)}\nHumidity $humidity%  •  Wind ${wind.toInt()} km/h"
+                runOnUiThread { if (::weatherText.isInitialized) weatherText.text = summary }
+            } catch (_: Exception) {
+                runOnUiThread { if (::weatherText.isInitialized) weatherText.text = "Weather unavailable\nCheck internet connection" }
+            }
+        }
+    }
+
+    private fun weatherDescription(code: Int): String = when (code) {
+        0 -> "Clear"; 1, 2 -> "Mostly clear"; 3 -> "Cloudy"
+        45, 48 -> "Fog"; 51, 53, 55 -> "Drizzle"; 56, 57 -> "Freezing drizzle"
+        61, 63, 65 -> "Rain"; 66, 67 -> "Freezing rain"; 71, 73, 75, 77 -> "Snow"
+        80, 81, 82 -> "Showers"; 85, 86 -> "Snow showers"; 95, 96, 99 -> "Thunderstorm"
+        else -> "Current conditions"
+    }
+
+    private fun weatherEmoji(code: Int): String = when (code) {
+        0 -> "☀"; 1, 2 -> "🌤"; 3 -> "☁"; 45, 48 -> "🌫"
+        51, 53, 55, 61, 63, 65, 80, 81, 82 -> "🌧"
+        71, 73, 75, 77, 85, 86 -> "❄"; 95, 96, 99 -> "⛈"
+        else -> "🌡"
+    }
+
+    private fun mediaKey(keyCode: Int) {
+        try {
+            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+            val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+            val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+            audio.dispatchMediaKeyEvent(down)
+            audio.dispatchMediaKeyEvent(up)
+        } catch (_: Exception) {
+            toast("No active media player")
+        }
+    }
 
     private fun launchFirst(vararg packages: String): Boolean {
         for (pkg in packages) {
             val intent = packageManager.getLaunchIntentForPackage(pkg)
-            if (intent != null) { startActivity(intent); return true }
+            if (intent != null) {
+                try { startActivity(intent); return true } catch (_: Exception) {}
+            }
         }
         return false
     }
@@ -174,44 +394,44 @@ class MainActivity : Activity() {
         catch (_: Exception) { toast("Settings unavailable") }
     }
 
-    private fun openWeather() {
-        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=weather+near+me"))) }
-        catch (_: Exception) { toast("Weather unavailable") }
-    }
-
     private fun showApps() {
         showingApps = true
+        stopGps()
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(18), dp(22), dp(18))
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(14))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.rgb(10, 16, 26), Color.rgb(19, 29, 43)))
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(TextView(this).apply {
-            text = "YOUR APPS"; textSize = 22f; setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        val back = Button(this).apply { text = "HOME"; setOnClickListener { buildHome() } }
-        header.addView(back)
+        header.addView(label("YOUR APPS", 22f, Color.WHITE), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(actionButton("HOME") { buildHome(); startGpsIfAllowed() })
         root.addView(header)
         val scroll = ScrollView(this)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps: List<ResolveInfo> = packageManager.queryIntentActivities(query, 0)
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.getDefault()) }
         apps.forEach { info ->
-            val name = info.loadLabel(packageManager).toString()
-            val row = TextView(this).apply {
-                text = "  ${info.loadIcon(packageManager).let { "●" }}   $name"
-                textSize = 16f; setTextColor(Color.WHITE); setPadding(dp(12), dp(13), dp(12), dp(13))
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isClickable = true; isFocusable = true
                 setOnClickListener {
                     val launch = packageManager.getLaunchIntentForPackage(info.activityInfo.packageName)
-                    if (launch != null) startActivity(launch)
+                    if (launch != null) try { startActivity(launch) } catch (_: Exception) {}
                 }
             }
+            val icon = ImageView(this).apply {
+                setImageDrawable(info.loadIcon(packageManager))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            row.addView(icon, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) })
+            row.addView(label(info.loadLabel(packageManager).toString(), 15f, Color.WHITE),
+                LinearLayout.LayoutParams(0, -2, 1f))
             list.addView(row)
-            val line = View(this).apply { setBackgroundColor(Color.argb(35, 255, 255, 255)) }
-            list.addView(line, LinearLayout.LayoutParams(-1, dp(1)))
+            list.addView(View(this).apply { setBackgroundColor(Color.argb(35, 255, 255, 255)) },
+                LinearLayout.LayoutParams(-1, dp(1)))
         }
         scroll.addView(list)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
