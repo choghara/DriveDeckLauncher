@@ -176,6 +176,9 @@ class MainActivity : Activity(), LocationListener {
         bottom.addView(actionButton("MAPS") { openMaps() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
         bottom.addView(actionButton("PHONE") { openPhone() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
         bottom.addView(actionButton("ALL APPS") { showApps() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
+        bottom.addView(actionButton("REPO AI") {
+            startActivity(Intent(this, AssistantActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
         bottom.addView(actionButton("SETTINGS") { openSettings() }, LinearLayout.LayoutParams(0, dp(38), 1f))
         base.addView(bottom)
         setContentView(base)
