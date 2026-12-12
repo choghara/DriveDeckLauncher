@@ -173,8 +173,8 @@ class MainActivity : Activity(), LocationListener {
             LinearLayout.LayoutParams(-1, dp(164))
         )
 
-        gaugeRow.addView(gaugeCardWeight(speedCard))
-        gaugeRow.addView(gaugeCardWeight(rpmCard))
+        gaugeRow.addView(speedCard, gaugeCardWeight(speedCard))
+        gaugeRow.addView(rpmCard, gaugeCardWeight(rpmCard))
         left.addView(gaugeRow, LinearLayout.LayoutParams(-1, dp(174)))
 
         gpsStatus = label(
