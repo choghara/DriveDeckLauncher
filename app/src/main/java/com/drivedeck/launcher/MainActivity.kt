@@ -44,7 +44,7 @@ class MainActivity : Activity(), LocationListener {
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var clock: TextView
     private lateinit var date: TextView
-    private lateinit var speedText: TextView
+    private lateinit var speedGauge: CockpitGaugeView
     private lateinit var gpsStatus: TextView
     private lateinit var weatherText: TextView
     private lateinit var map: WebView
@@ -99,65 +99,181 @@ class MainActivity : Activity(), LocationListener {
     private fun buildHome() {
         showingApps = false
         mapReady = false
+
         val base = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(12), dp(22), dp(10))
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(10, 16, 26), Color.rgb(19, 29, 43), Color.rgb(8, 12, 19)))
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(9, 11, 15), Color.rgb(17, 21, 29), Color.rgb(7, 9, 13))
+            )
         }
 
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         val brand = TextView(this).apply {
-            text = "DRIVEDECK  /  COMMAND"
-            textSize = 13f; letterSpacing = .18f; setTextColor(Color.rgb(126, 190, 255))
+            text = "DRIVEDECK  /  AUTOMOTIVE"
+            textSize = 13f
+            letterSpacing = .16f
+            setTextColor(Color.rgb(99, 223, 255))
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         top.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        val dateBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
-        clock = TextView(this).apply { textSize = 28f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
-        date = TextView(this).apply { textSize = 10f; setTextColor(Color.rgb(160, 177, 198)) }
-        dateBox.addView(clock); dateBox.addView(date); top.addView(dateBox)
+
+        val dateBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+        }
+        clock = TextView(this).apply {
+            textSize = 29f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
+        date = TextView(this).apply {
+            textSize = 10f
+            setTextColor(Color.rgb(160, 169, 182))
+        }
+        dateBox.addView(clock)
+        dateBox.addView(date)
+        top.addView(dateBox)
         base.addView(top)
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, dp(8))
+            setPadding(0, dp(10), 0, dp(9))
         }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val speedCard = panel(Color.rgb(20, 38, 56)).apply {
+
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val gaugeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(8))
         }
-        speedCard.addView(label("GPS SPEED", 11f, Color.rgb(126, 190, 255)))
-        speedText = label("--", 48f, Color.WHITE).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
-        speedCard.addView(speedText)
-        speedCard.addView(label("km/h", 13f, Color.rgb(175, 195, 215)))
-        gpsStatus = label("Waiting for GPS permission", 10f, Color.rgb(255, 198, 110))
-        speedCard.addView(gpsStatus)
-        left.addView(speedCard, LinearLayout.LayoutParams(-1, 0, 1.15f))
 
-        val weatherCard = panel(Color.rgb(29, 48, 65)).apply { setPadding(dp(12), dp(9), dp(12), dp(9)) }
-        weatherCard.addView(label("LOCAL WEATHER", 10f, Color.rgb(126, 190, 255)))
-        weatherText = label("Waiting for GPS location…", 14f, Color.WHITE)
+        val speedCard = panel(Color.rgb(15, 20, 28)).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(5), dp(3), dp(5))
+        }
+
+        speedGauge = CockpitGaugeView(this, false)
+        speedGauge.setSpeed(0f)
+        speedCard.addView(speedGauge, LinearLayout.LayoutParams(-1, dp(164)))
+
+        val rpmCard = panel(Color.rgb(15, 20, 28)).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(5), dp(3), dp(5))
+        }
+        rpmCard.addView(
+            CockpitGaugeView(this, true),
+            LinearLayout.LayoutParams(-1, dp(164))
+        )
+
+        gaugeRow.addView(gaugeCardWeight(speedCard))
+        gaugeRow.addView(gaugeCardWeight(rpmCard))
+        left.addView(gaugeRow, LinearLayout.LayoutParams(-1, dp(174)))
+
+        gpsStatus = label(
+            "WAITING FOR GPS FIX",
+            10f,
+            Color.rgb(255, 183, 91)
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        left.addView(gpsStatus, LinearLayout.LayoutParams(-1, dp(23)))
+
+        val weatherCard = panel(Color.rgb(17, 23, 32)).apply {
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+        }
+        weatherCard.addView(
+            label("LOCAL WEATHER", 10f, Color.rgb(99, 223, 255))
+        )
+        weatherText = label(
+            "Waiting for GPS location…",
+            13f,
+            Color.WHITE
+        )
         weatherCard.addView(weatherText)
-        left.addView(weatherCard, LinearLayout.LayoutParams(-1, 0, .85f).apply { topMargin = dp(8) })
+        left.addView(
+            weatherCard,
+            LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                topMargin = dp(5)
+            }
+        )
 
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        controls.addView(smallButton("◀", "Previous track") { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) })
-        controls.addView(smallButton("Ⅱ / ▶", "Play or pause") { mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) })
-        controls.addView(smallButton("▶|", "Next track") { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) })
-        left.addView(controls, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
-        left.addView(actionButton("OPEN MUSIC") { openMusic() }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
+        val mediaControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        mediaControls.addView(
+            smallButton("◀", "Previous track") {
+                mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            },
+            LinearLayout.LayoutParams(0, dp(39), 1f).apply {
+                marginEnd = dp(4)
+            }
+        )
+        mediaControls.addView(
+            smallButton("Ⅱ / ▶", "Play or pause") {
+                mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            },
+            LinearLayout.LayoutParams(0, dp(39), 1f).apply {
+                marginEnd = dp(4)
+            }
+        )
+        mediaControls.addView(
+            smallButton("▶|", "Next track") {
+                mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            },
+            LinearLayout.LayoutParams(0, dp(39), 1f)
+        )
+        left.addView(
+            mediaControls,
+            LinearLayout.LayoutParams(-1, dp(39)).apply {
+                topMargin = dp(6)
+            }
+        )
 
-        body.addView(left, LinearLayout.LayoutParams(0, -1, .82f).apply { marginEnd = dp(10) })
+        left.addView(
+            actionButton("OPEN MUSIC") { openMusic() },
+            LinearLayout.LayoutParams(-1, dp(35)).apply {
+                topMargin = dp(5)
+            }
+        )
 
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val mapHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        mapHeader.addView(label("LIVE MAP", 11f, Color.rgb(126, 190, 255)), LinearLayout.LayoutParams(0, -2, 1f))
-        mapHeader.addView(smallButton("NAVIGATE", "Open navigation app") { openMaps() })
-        right.addView(mapHeader, LinearLayout.LayoutParams(-1, dp(38)))
+        body.addView(
+            left,
+            LinearLayout.LayoutParams(0, -1, .94f).apply {
+                marginEnd = dp(11)
+            }
+        )
+
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val mapHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        mapHeader.addView(
+            label("LIVE NAVIGATION MAP", 11f, Color.rgb(99, 223, 255)),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        mapHeader.addView(
+            smallButton("NAVIGATE", "Open navigation app") {
+                openMaps()
+            }
+        )
+        right.addView(mapHeader, LinearLayout.LayoutParams(-1, dp(36)))
+
         map = WebView(this).apply {
-            setBackgroundColor(Color.rgb(18, 28, 39))
+            setBackgroundColor(Color.rgb(9, 13, 19))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = object : WebViewClient() {
@@ -166,19 +282,55 @@ class MainActivity : Activity(), LocationListener {
                     lastLocation?.let { updateMap(it) }
                 }
             }
-            loadDataWithBaseURL("https://localhost/", mapHtml(), "text/html", "UTF-8", null)
+            loadDataWithBaseURL(
+                "https://localhost/",
+                mapHtml(),
+                "text/html",
+                "UTF-8",
+                null
+            )
         }
+
         right.addView(map, LinearLayout.LayoutParams(-1, 0, 1f))
-        body.addView(right, LinearLayout.LayoutParams(0, -1, 1.35f))
+        body.addView(right, LinearLayout.LayoutParams(0, -1, 1.38f))
         base.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        bottom.addView(actionButton("MAPS") { openMaps() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
-        bottom.addView(actionButton("PHONE") { openPhone() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
-        bottom.addView(actionButton("ALL APPS") { showApps() }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) })
-        bottom.addView(actionButton("SETTINGS") { openSettings() }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        bottom.addView(
+            actionButton("MAPS") { openMaps() },
+            bottomButtonParams(true)
+        )
+        bottom.addView(
+            actionButton("PHONE") { openPhone() },
+            bottomButtonParams(true)
+        )
+        bottom.addView(
+            actionButton("ALL APPS") { showApps() },
+            bottomButtonParams(true)
+        )
+        bottom.addView(
+            actionButton("SETTINGS") { openSettings() },
+            bottomButtonParams(false)
+        )
+
         base.addView(bottom)
         setContentView(base)
+    }
+
+    private fun gaugeCardWeight(view: View): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(0, -1, 1f).apply {
+            marginEnd = dp(4)
+        }
+    }
+
+    private fun bottomButtonParams(withMargin: Boolean): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(0, dp(39), 1f).apply {
+            if (withMargin) marginEnd = dp(6)
+        }
     }
 
     private fun panel(color: Int) = LinearLayout(this).apply {
@@ -286,11 +438,23 @@ class MainActivity : Activity(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         lastLocation = location
-        val kmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
-        speedText.text = String.format(Locale.getDefault(), "%.0f", kmh)
-        val accuracy = if (location.hasAccuracy()) "±${location.accuracy.toInt()} m" else "accuracy unknown"
-        gpsStatus.text = "GPS FIX  •  $accuracy"
+
+        // Only genuine GPS-provider readings are allowed to drive the speedometer.
+        if (location.provider == LocationManager.GPS_PROVIDER) {
+            val kmh = if (location.hasSpeed()) location.speed * 3.6f else 0f
+            if (::speedGauge.isInitialized) speedGauge.setSpeed(kmh)
+
+            val accuracy = if (location.hasAccuracy()) {
+                "±${location.accuracy.toInt()} m"
+            } else {
+                "accuracy unknown"
+            }
+            gpsStatus.text = "GPS FIX  •  $accuracy"
+        }
+
+        // Network location can still update the map and local weather.
         updateMap(location)
+
         val now = System.currentTimeMillis()
         if (now - lastWeatherFetch > 10 * 60 * 1000L) {
             lastWeatherFetch = now
