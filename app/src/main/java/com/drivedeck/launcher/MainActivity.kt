@@ -138,6 +138,10 @@ class MainActivity : Activity(), LocationListener {
         }
         dateBox.addView(clock)
         dateBox.addView(date)
+        top.addView(
+            smallButton("❄ CLIMATE", "Open climate preview") { startActivity(Intent(this, ClimateActivity::class.java)) },
+            LinearLayout.LayoutParams(-2, dp(34)).apply { marginEnd = dp(12) }
+        )
         top.addView(dateBox)
         base.addView(top)
 
