@@ -28,6 +28,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -54,6 +55,8 @@ class MainActivity : Activity(), LocationListener {
     private var lastLocation: Location? = null
     private var locationStarted = false
     private var showingApps = false
+    private var previousMusicVolume = -1
+    private var dashboardVolumeSeekBar: SeekBar? = null
 
     private val tick = object : Runnable {
         override fun run() {
@@ -81,6 +84,10 @@ class MainActivity : Activity(), LocationListener {
     override fun onResume() {
         super.onResume()
         if (::locationManager.isInitialized) startGpsIfAllowed()
+        dashboardVolumeSeekBar?.let {
+            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+            it.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        }
     }
 
     override fun onPause() {
@@ -144,6 +151,7 @@ class MainActivity : Activity(), LocationListener {
         )
         top.addView(dateBox)
         base.addView(top)
+        base.addView(quickControls(), LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(5) })
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -514,6 +522,120 @@ class MainActivity : Activity(), LocationListener {
         51, 53, 55, 61, 63, 65, 80, 81, 82 -> "🌧"
         71, 73, 75, 77, 85, 86 -> "❄"; 95, 96, 99 -> "⛈"
         else -> "🌡"
+    }
+
+
+    private fun quickControls(): LinearLayout {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val currentVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.rgb(16, 22, 31), 14)
+            setPadding(dp(7), dp(4), dp(7), dp(4))
+        }
+
+        fun addControl(view: View, width: Int = -2, weight: Float = 0f) {
+            bar.addView(view, LinearLayout.LayoutParams(width, -1, weight).apply {
+                marginEnd = dp(5)
+            })
+        }
+
+        addControl(quickControlButton("◉  Wi-Fi", Color.rgb(99, 223, 255)) {
+            try {
+                startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+            } catch (_: Exception) {
+                try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                catch (_: Exception) { toast("Connectivity settings unavailable") }
+            }
+        })
+
+        addControl(quickControlButton("ᛒ  Bluetooth", Color.rgb(70, 116, 220)) {
+            try { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            catch (_: Exception) { toast("Bluetooth settings unavailable") }
+        })
+
+        addControl(quickControlButton("−", Color.rgb(99, 223, 255)) {
+            val v = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v - 1).coerceAtLeast(0), 0)
+            previousMusicVolume = -1
+            dashboardVolumeSeekBar?.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        })
+
+        val volume = SeekBar(this).apply {
+            max = maxVolume.coerceAtLeast(1)
+            progress = currentVolume
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(99, 223, 255))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0)
+                        previousMusicVolume = -1
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        dashboardVolumeSeekBar = volume
+        addControl(volume, 0, 1f)
+
+        addControl(quickControlButton("+", Color.rgb(99, 223, 255)) {
+            val v = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v + 1).coerceAtMost(maxVolume), 0)
+            previousMusicVolume = -1
+            volume.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        })
+
+        var muted = currentVolume == 0
+        val muteButton = quickControlButton(
+            if (muted) "×  Mute" else "◖  Mute",
+            Color.rgb(255, 24, 56)
+        ) {
+            val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (!muted) {
+                previousMusicVolume = now.coerceAtLeast(1)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                muted = true
+                it.text = "×  Mute"
+            } else {
+                val restore = if (previousMusicVolume > 0) previousMusicVolume else 1
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, restore.coerceAtMost(maxVolume), 0)
+                muted = false
+                previousMusicVolume = -1
+                it.text = "◖  Mute"
+            }
+            volume.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        }
+        addControl(muteButton, dp(76))
+        return bar
+    }
+
+    private fun quickControlButton(
+        caption: String,
+        accent: Int,
+        action: (TextView) -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = caption
+            textSize = 11f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(dp(9), 0, dp(9), 0)
+            setTextColor(accent)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(24, 31, 42))
+                cornerRadius = dp(11).toFloat()
+                setStroke(dp(1), Color.argb(150, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action(this) }
+        }
     }
 
     private fun mediaKey(keyCode: Int) {
